@@ -1,0 +1,46 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function teacher() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email is string;
+    }
+    function member(schoolId) {
+      return teacher() && schoolId is string && schoolId.size() > 0
+        && exists(/databases/$(database)/documents/schools/$(schoolId))
+        && request.auth.token.email in get(/databases/$(database)/documents/schools/$(schoolId)).data.teachers
+        && get(/databases/$(database)/documents/schools/$(schoolId)).data.get('isActive', true) == true;
+    }
+    function validStudent(data, id) {
+      return data.id == id && data.schoolId is string && data.teacherId is string
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 250
+        && data.age is int && data.age >= 3 && data.age <= 120
+        && data.contact is string && data.contact.size() <= 250
+        && data.email is string && data.email.size() <= 250
+        && data.birthday is string && data.birthday.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.notes is string && data.notes.size() <= 300
+        && data.updatedAt is int;
+    }
+    match /schools/{schoolId} {
+      allow read: if teacher() && request.auth.token.email in resource.data.teachers;
+      // Teacher assignment and school administration remain managed by an administrator.
+      allow update: if member(schoolId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['students', 'updatedAt'])
+        && request.resource.data.students is list
+        && request.resource.data.updatedAt is int;
+      allow create, delete: if false;
+    }
+    match /students/{studentId} {
+      allow read: if member(resource.data.schoolId);
+      allow create: if member(request.resource.data.schoolId)
+        && request.resource.data.teacherId == request.auth.token.email
+        && validStudent(request.resource.data, studentId);
+      allow update: if member(resource.data.schoolId)
+        && request.resource.data.schoolId == resource.data.schoolId
+        && request.resource.data.teacherId == resource.data.teacherId
+        && validStudent(request.resource.data, studentId);
+      allow delete: if member(resource.data.schoolId);
+    }
+  }
+}
