@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signOut, type User } from "firebase/auth";
 import { collection, onSnapshot, query, where } from "firebase/firestore";
 import { errorMessage, getFirebase } from "@/lib/firebase";
@@ -18,12 +18,16 @@ function Loading({ text = "Opening your workspace..." }: { text?: string }) {
   return <div className="empty-state" role="status"><span className="spinner" /><h2>{text}</h2><p>Please wait while we connect to Firebase.</p></div>;
 }
 
+function studentUrl(id: string, edit = false) {
+  return `/students/${edit ? "edit" : "view"}/?id=${encodeURIComponent(id)}`;
+}
+
 export default function Registry({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null | undefined>(undefined);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const router = useRouter();
-  const pathname = usePathname();
+  const pathname = usePathname().replace(/\/$/, "") || "/";
 
   useEffect(() => {
     try {
@@ -124,7 +128,7 @@ function Workspace({ user }: { user: User }) {
       {error ? <div className="alert" role="alert">{error}</div> : loading ? <Loading text="Loading your schools..." /> :
         !school ? <div className="panel empty-state"><span className="empty-icon" aria-hidden="true">SR</span><h2>No school assigned yet</h2>
           <p>Ask your school administrator to add <strong>{user.email}</strong> to an active school&apos;s teacher list in the Android app or Firebase.</p></div> :
-          <SchoolWorkspace key={school.id} school={school} user={user} />}
+          <Suspense fallback={<Loading text="Loading student page..." />}><SchoolWorkspace key={school.id} school={school} user={user} /></Suspense>}
     </main></div>
   </div>;
 }
@@ -139,7 +143,8 @@ function SchoolWorkspace({ school, user }: { school: School; user: User }) {
   const [notice, setNotice] = useState("");
   const [online, setOnline] = useState(true);
   const [retry, setRetry] = useState(0);
-  const pathname = usePathname();
+  const pathname = usePathname().replace(/\/$/, "") || "/";
+  const searchParams = useSearchParams();
   const router = useRouter();
 
   useEffect(() => {
@@ -159,13 +164,12 @@ function SchoolWorkspace({ school, user }: { school: School; user: User }) {
       }, (failure) => { setStudents([]); setError(errorMessage(failure)); setLoading(false); });
   }, [school.id, retry]);
 
-  const parts = pathname.split("/").filter(Boolean);
-  const id = parts[1];
-  const isNew = parts[0] === "students" && id === "new" && parts.length === 2;
+  const id = searchParams.get("id");
+  const isNew = pathname === "/students/new";
   const student = students.find((item) => item.id === id);
   const isList = pathname === "/students" || pathname === "/" || pathname === "/login";
-  const isEdit = parts[2] === "edit" && parts.length === 3;
-  const validRoute = isList || isNew || (parts[0] === "students" && !!id && (parts.length === 2 || isEdit));
+  const isEdit = pathname === "/students/edit";
+  const validRoute = isList || isNew || pathname === "/students/view" || isEdit;
   const filtered = filterStudents(students, search, ageGroup, classFilter);
   const under18 = students.filter((item) => studentAge(item) < 18).length;
 
@@ -186,19 +190,19 @@ function SchoolWorkspace({ school, user }: { school: School; user: User }) {
           {!filtered.length ? <div className="empty-state"><span className="empty-icon" aria-hidden="true">SR</span><h2>{students.length ? "No matching students" : "Your registry starts here"}</h2><p>{students.length ? "Try another search or clear your filters." : "Add your first student to get started. Records will appear here and in your Android app after it refreshes."}</p>
             {students.length ? <button className="button secondary" onClick={() => { setSearch(""); setAgeGroup("all"); setClassFilter(""); }}>Clear filters</button> : <Link href="/students/new" className="button primary">Add your first student</Link>}</div> :
             <div className="table-scroll"><table><thead><tr><th>Student</th><th>Class / section</th><th>Age</th><th>Contact</th><th>Admission no.</th><th><span className="sr-only">View record</span></th></tr></thead><tbody>
-              {filtered.map((item) => <tr key={item.id}><td><Link className="student-link" href={`/students/${item.id}`}><span className="avatar student-avatar">{item.name.slice(0, 1).toUpperCase()}</span><span><strong>{item.name}</strong><small>{item.email || "No email added"}</small></span></Link></td>
-                <td>{item.studentClass || "—"} {item.studentClass && item.section && <span className="section-badge">{item.section}</span>}</td><td>{studentAge(item)} <small>years</small></td><td>{item.contact || "—"}</td><td>{item.admissionNumber || "—"}</td><td><Link className="view-link" href={`/students/${item.id}`} aria-label={`View ${item.name}`}>View →</Link></td></tr>)}
+              {filtered.map((item) => <tr key={item.id}><td><Link className="student-link" href={studentUrl(item.id)}><span className="avatar student-avatar">{item.name.slice(0, 1).toUpperCase()}</span><span><strong>{item.name}</strong><small>{item.email || "No email added"}</small></span></Link></td>
+                <td>{item.studentClass || "—"} {item.studentClass && item.section && <span className="section-badge">{item.section}</span>}</td><td>{studentAge(item)} <small>years</small></td><td>{item.contact || "—"}</td><td>{item.admissionNumber || "—"}</td><td><Link className="view-link" href={studentUrl(item.id)} aria-label={`View ${item.name}`}>View →</Link></td></tr>)}
             </tbody></table></div>}
           <div className="table-footer">Showing {filtered.length} of {students.length} students<span>School records &middot; Cloud only</span></div>
         </section>
       </> : isNew || (student && isEdit) ? <>
-        <Link className="back-link" href={isNew ? "/students" : `/students/${student!.id}`}>← {isNew ? "Back to students" : "Back to student"}</Link>
+        <Link className="back-link" href={isNew ? "/students" : studentUrl(student!.id)}>← {isNew ? "Back to students" : "Back to student"}</Link>
         <div className="page-heading"><div><span className="eyebrow">{school.name}</span><h1>{isNew ? "Add a student" : "Edit student"}</h1><p>{isNew ? "A new record, a fresh start. Let's get the details right." : "Keep your student's information up to date."}</p></div></div>
         <StudentForm key={isNew ? "new" : student!.id} student={isNew ? undefined : student} onSave={async (input, original) => {
           if (!navigator.onLine) throw new Error("Reconnect to the internet before saving.");
           const savedId = await saveStudent(user, school.id, input, original);
           setNotice(isNew ? "Student added successfully." : "Student details updated.");
-          router.push(isNew ? "/students" : `/students/${savedId}`);
+          router.push(isNew ? "/students" : studentUrl(savedId));
         }} />
       </> : student ? <StudentDetails key={student.id} student={student} online={online} onDeleted={() => { setNotice("Student deleted."); router.push("/students"); }} /> :
         <div className="panel empty-state"><h2>Student not found</h2><p>This record may have been removed or belongs to another school.</p><Link href="/students" className="button secondary">Back to students</Link></div>}
@@ -235,7 +239,7 @@ function StudentDetails({ student, online, onDeleted }: { student: Student; onli
   ];
   return <>
     <Link className="back-link" href="/students">← Back to students</Link>
-    <div className="page-heading"><div><span className="eyebrow">STUDENT RECORD</span><h1>{student.name}</h1><p>All the details, in one place.</p></div><div className="actions"><button className="button danger-outline" onClick={() => setPendingDeletion(student)} disabled={!online}>Delete student</button><Link className="button primary" href={`/students/${student.id}/edit`}>Edit details</Link></div></div>
+    <div className="page-heading"><div><span className="eyebrow">STUDENT RECORD</span><h1>{student.name}</h1><p>All the details, in one place.</p></div><div className="actions"><button className="button danger-outline" onClick={() => setPendingDeletion(student)} disabled={!online}>Delete student</button><Link className="button primary" href={studentUrl(student.id, true)}>Edit details</Link></div></div>
     <section className="panel detail-panel"><div className="detail-title"><span className="avatar large-avatar">{student.name.slice(0, 1).toUpperCase()}</span><div><h2>{student.name}</h2><p>{student.studentClass ? `Class ${student.studentClass} · ${student.section}` : "Student profile"}</p></div></div>
       <dl className="details-grid">{fields.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value || "Not provided"}</dd></div>)}</dl>
       <div className="detail-notes"><h3>Notes</h3><p>{student.notes || "No notes added yet."}</p></div>
